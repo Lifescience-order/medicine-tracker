@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4a0f22">
+  <title>Medicine Tracker</title>
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="top"><h1 id="title">Medicine Tracker</h1><span id="who"></span></header>
+  <div id="banner" role="status" hidden></div>
+  <main id="screen"><p class="empty">Opening…</p></main>
+  <nav class="tabs" aria-label="Main">
+    <a href="#/new" data-tab="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New order</a>
+    <a href="#/drafts" data-tab="drafts"><svg viewBox="0 0 24 24"><path d="M5 19l1-4L16 5l3 3L9 18zM13 8l3 3"/></svg>Drafts</a>
+    <a href="#/orders" data-tab="orders"><svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg>Orders</a>
+    <a href="#/calls" data-tab="calls"><svg viewBox="0 0 24 24"><path d="M6 4h3l2 5-2 1.5a11 11 0 0 0 4.5 4.5L15 13l5 2v3a2 2 0 0 1-2 2A14 14 0 0 1 4 6a2 2 0 0 1 2-2z"/></svg>Calls</a>
+    <a href="#/more" data-tab="more"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg>More</a>
+  </nav>
+  <dialog id="dialog"></dialog>
+  <div id="toast" role="alert" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

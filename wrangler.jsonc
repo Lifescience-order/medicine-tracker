@@ -1,0 +1,14 @@
+{
+  // Tells Cloudflare how to run the app. The name must be the same as the Worker name in Cloudflare.
+  "name": "medicine-tracker",
+  "main": "server/worker.js",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Keeps the values you typed in Cloudflare (Variables and Secrets) every time the app updates.
+  "keep_vars": true,
+  // Every request goes through the login check first, even for pages and pictures.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  // Finds your D1 database by its name.
+  "d1_databases": [{ "binding": "DB", "database_name": "medicine-db" }]
+}
