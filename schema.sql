@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS order_lines (
   strips REAL NOT NULL,
   tablets_per_strip REAL,
   tablets REAL,
+  unit TEXT NOT NULL DEFAULT 'strips',
   dosage TEXT NOT NULL DEFAULT '',
   unit_price REAL NOT NULL,
   disc_pct REAL NOT NULL DEFAULT 0,

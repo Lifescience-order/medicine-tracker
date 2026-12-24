@@ -196,7 +196,7 @@ const ORDER_COLUMNS = {
   dispatch_status: ['dispatch status'], dispatched_by: ['dispatched by'], dispatch_date: ['dispatch date'], courier: ['courier'], tracking_no: ['tracking no'], refund_handled_by: ['refund handled'],
   remarks: ['remarks'], source: ['order received from'], reorder_days: ['reorder after'], followup_result: ['follow-up result'], followup_by: ['follow-up by'], followup_notes: ['follow-up notes']
 };
-const LINE_COLUMNS = { ref: ['order ref'], medicine: ['medicine'], strips: ['qty (strips', 'strips'], dosage: ['dosage'], unit_price: ['unit price'], disc_pct: ['discount %', 'disc %'], line_amount: ['line total'], tablets: ['qty (tablets', 'tablets'] };
+const LINE_COLUMNS = { ref: ['order ref'], medicine: ['medicine'], strips: ['qty (strips', 'strips'], dosage: ['dosage'], unit_price: ['unit price'], disc_pct: ['discount %', 'disc %'], line_amount: ['line total'], tablets: ['qty (tablets', 'tablets'], unit: ['ordered in'] };
 
 export function medicinesFromCsv(text) {
   const table = readTable(readCsv(text), MEDICINE_COLUMNS, ['name', 'price']);
@@ -213,7 +213,7 @@ export function ordersFromCsv(orderText, lineText) {
     if (!l.medicine || !l.ref) continue;
     const ref = refNumber(l.ref);
     if (!byRef.has(ref)) byRef.set(ref, []);
-    byRef.get(ref).push({ ...l, strips: number(l.strips), unit_price: number(l.unit_price), disc_pct: number(l.disc_pct), line_amount: number(l.line_amount), tablets: number(l.tablets) });
+    byRef.get(ref).push({ ...l, strips: number(l.strips), unit_price: number(l.unit_price), disc_pct: number(l.disc_pct), line_amount: number(l.line_amount), tablets: number(l.tablets), unit: /^tab/i.test(l.unit || '') ? 'tablets' : 'strips' });
   }
   return orders.filter((o) => o.id && o.patient_name).map((o) => {
     const id = refNumber(o.id);

@@ -1,7 +1,7 @@
 // Drafts list, orders list, and the screen for one order.
 import { $, $$, html, state, isOwner, api, busy, toast, dialog, showErrors, options, activeNames, staffWith, statusClass, showTime, phoneLinks } from '/core.js';
 import { startReorder } from '/order-form.js';
-import { OVERALL_STATUSES, PAYMENT_STATUSES, PACKAGE_STATUSES, DISPATCH_STATUSES, showDate, addDays, todayIndia, money, rupees, orderRef, averageDiscount } from '/shared.js';
+import { OVERALL_STATUSES, PAYMENT_STATUSES, PACKAGE_STATUSES, DISPATCH_STATUSES, showDate, addDays, todayIndia, money, rupees, orderRef, averageDiscount, packText } from '/shared.js';
 import { logCall } from '/calls.js';
 
 const card = (o, link) => html`<a class="card ${statusClass(o.overall)}" href="${link}">
@@ -76,8 +76,8 @@ function showOrder(el, data) {
     </div>
     <h2>Medicines</h2>
     <div class="scroll"><table><tr><th>Medicine</th><th class="num">Strips</th><th class="num">Tabs</th><th class="num">Amount</th></tr>
-      ${lines.map((l) => html`<tr><td>${l.medicine_name}<br><small>${[l.dosage, `${money(l.unit_price)}/strip`, l.disc_pct ? `${l.disc_pct}% off` : ''].filter(Boolean).join(' · ')}</small></td>
-        <td class="num">${l.strips}</td><td class="num">${l.tablets ?? '-'}</td><td class="num">${money(l.line_amount)}</td></tr>`)}</table></div>
+      ${lines.map((l) => html`<tr><td>${l.medicine_name}<br><small>${[l.unit === 'tablets' ? 'ordered in tablets' : '', l.dosage, `${money(l.unit_price)}/strip`, l.disc_pct ? `${l.disc_pct}% off` : ''].filter(Boolean).join(' · ')}</small></td>
+        <td class="num">${l.unit === 'tablets' ? packText(l.tablets, l.tablets_per_strip) : l.strips}</td><td class="num">${l.tablets ?? '-'}</td><td class="num">${money(l.line_amount)}</td></tr>`)}</table></div>
     <div class="sums"><div><span>Medicines Total</span><span>${money(o.medicines_total)}</span></div>
       <div><span>Total Discount (avg ${averageDiscount(o.medicines_total, o.discount_total).toFixed(2)}%)</span><span>${money(o.discount_total)}</span></div>
       <div><span>Delivery Charge</span><span>${money(o.delivery_charge)}</span></div><div><b>Bill Amount</b><b>${rupees(o.bill_amount)}</b></div></div>

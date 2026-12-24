@@ -28,6 +28,24 @@ export function tabletsFor(strips, perStrip) {
   return roundTo(Number(strips) * Number(perStrip), 0);
 }
 
+// A line is ordered in strips, or in loose tablets (unit = 'tablets'). Money is always worked out from strips.
+export function stripsOf(line, perStrip) {
+  if (line.unit !== 'tablets') return Number(line.strips);
+  return Number(perStrip) > 0 ? Number(line.tablets) / Number(perStrip) : NaN;
+}
+
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// 25 tablets from strips of 10 = '2 strips + 5 tablets', so the packer knows what to pick.
+export function packText(tablets, perStrip) {
+  if (!(Number(tablets) > 0) || !(Number(perStrip) > 0)) return '-';
+  const full = Math.floor(tablets / perStrip);
+  const loose = roundTo(tablets - full * perStrip, 2);
+  return [full && count(full, 'strip'), loose && count(loose, 'tablet')].filter(Boolean).join(' + ');
+}
+// The quantity the way it was ordered.
+export const quantityText = (line) => (line.unit === 'tablets' ? count(Number(line.tablets), 'tablet') : count(Number(line.strips), 'strip'));
+
 // lines: [{strips, unit_price, disc_pct}]
 export function orderTotals(lines, delivery) {
   let gross = 0;
@@ -83,7 +101,7 @@ export const money = (value) => '₹' + Number(value || 0).toLocaleString('en-IN
 export const rupees = (value) => '₹' + Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 export const orderRef = (id) => 'ORD-' + String(id).padStart(4, '0');
 
-export const isEmptyLine = (line) => isBlank(line.medicine) && isBlank(line.strips) && isBlank(line.dosage) && isBlank(line.disc_pct);
+export const isEmptyLine = (line) => isBlank(line.medicine) && isBlank(line.strips) && isBlank(line.tablets) && isBlank(line.dosage) && isBlank(line.disc_pct);
 
 // Checks an order. Returns { fieldName: 'message' }. Empty object = all good.
 export function checkOrder(order, confirming) {
@@ -104,11 +122,13 @@ export function checkOrder(order, confirming) {
     if (isEmptyLine(line)) return;
     filled++;
     if (isBlank(line.medicine)) errors[`line.${index}.medicine`] = 'Pick a medicine';
-    if (!(Number(line.strips) > 0)) errors[`line.${index}.strips`] = 'Type strips (more than 0)';
+    if (line.unit === 'tablets') {
+      if (!(Number(line.tablets) > 0) || !Number.isInteger(Number(line.tablets))) errors[`line.${index}.tablets`] = 'Type whole tablets (1 or more)';
+    } else if (!(Number(line.strips) > 0)) errors[`line.${index}.strips`] = 'Type strips (more than 0)';
     if (!isBlank(line.disc_pct) && !(Number(line.disc_pct) >= 0 && Number(line.disc_pct) <= 100)) {
       errors[`line.${index}.disc_pct`] = 'Type 0 to 100';
     }
   });
-  if (!filled) errors.lines = 'Add at least one medicine with strips';
+  if (!filled) errors.lines = 'Add at least one medicine with a quantity';
   return errors;
 }

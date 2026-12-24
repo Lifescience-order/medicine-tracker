@@ -1,10 +1,23 @@
 // All data requests. Every request reaching this file is already logged in.
 import {
-  PAYMENT_STATUSES, PACKAGE_STATUSES, DISPATCH_STATUSES, FOLLOWUP_RESULTS, OVERALL_STATUSES, JOBS,
-  isBlank, isEmptyLine, cleanPhone, nameKey, isDate, todayIndia, orderTotals, lineAmount, tabletsFor, checkOrder, orderRef, addDays
+  roundTo, PAYMENT_STATUSES, PACKAGE_STATUSES, DISPATCH_STATUSES, FOLLOWUP_RESULTS, OVERALL_STATUSES, JOBS,
+  isBlank, isEmptyLine, cleanPhone, nameKey, isDate, todayIndia, orderTotals, lineAmount, tabletsFor, stripsOf, quantityText, checkOrder, orderRef, addDays
 } from '../public/shared.js';
 import { buildEmail, sendEmail } from './email.js';
 import { exportOrders, exportLines, exportFollowups, exportBackup } from './export.js';
+
+// Databases made before the Strips / Tablets choice get the new column by itself, once. Old lines stay in strips.
+let checkedDatabase = false;
+async function upgradeDatabase(db) {
+  if (checkedDatabase) return;
+  try { await db.prepare('SELECT unit FROM order_lines LIMIT 1').all(); } catch (error) {
+    if (!/no such column/i.test(error.message)) throw error;
+    try { await db.prepare(`ALTER TABLE order_lines ADD COLUMN unit TEXT NOT NULL DEFAULT 'strips'`).run(); } catch (again) {
+      if (!/duplicate column/i.test(again.message)) throw again; // another phone did it at the same moment
+    }
+  }
+  checkedDatabase = true;
+}
 
 class Problem extends Error {
   constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
@@ -45,6 +58,7 @@ export async function handleApi(context, user, url) {
       if (method !== 'DELETE') body = await request.json().catch(() => fail(400, 'The data could not be read'));
       if (!body || typeof body !== 'object') fail(400, 'The data could not be read');
     }
+    await upgradeDatabase(env.DB);
     const result = await route({ env, db: env.DB, user, url, q: url.searchParams, body }, method, parts);
     return result instanceof Response ? result : Response.json(result);
   } catch (error) {
@@ -240,14 +254,20 @@ async function saveOrder(c) {
     for (const l of oldLines) prices.set(l.medicine_name.toLowerCase(), { name: l.medicine_name, price: l.unit_price, tablets_per_strip: l.tablets_per_strip });
   }
   const unknown = {};
-  lines.forEach((l, i) => { if (!isEmptyLine(l) && !prices.has(clean(l.medicine).toLowerCase())) unknown[`line.${i}.medicine`] = 'Not in the medicine list'; });
+  lines.forEach((l, i) => {
+    if (isEmptyLine(l)) return;
+    const m = prices.get(clean(l.medicine).toLowerCase());
+    if (!m) unknown[`line.${i}.medicine`] = 'Not in the medicine list';
+    else if (l.unit === 'tablets' && !(m.tablets_per_strip > 0)) unknown[`line.${i}.tablets`] = 'No tablet count for this medicine. Order it in strips.';
+  });
   if (Object.keys(unknown).length) fail(400, 'Please correct the fields in red', { fields: unknown });
 
   const saved = wanted.map((l, i) => {
     const m = prices.get(clean(l.medicine).toLowerCase());
-    const strips = Number(l.strips);
+    const strips = stripsOf(l, m.tablets_per_strip);
     const disc = Number(l.disc_pct) || 0;
-    return { line_no: i + 1, medicine_name: m.name, strips, tablets_per_strip: m.tablets_per_strip, tablets: tabletsFor(strips, m.tablets_per_strip),
+    return { line_no: i + 1, medicine_name: m.name, strips, unit: l.unit === 'tablets' ? 'tablets' : 'strips',
+      tablets_per_strip: m.tablets_per_strip, tablets: l.unit === 'tablets' ? Number(l.tablets) : tabletsFor(strips, m.tablets_per_strip),
       dosage: clean(l.dosage), unit_price: m.price, disc_pct: disc, line_amount: lineAmount(strips, m.price, disc) };
   });
   const delivery = Number(input.delivery_charge) || 0;
@@ -279,13 +299,13 @@ async function saveOrder(c) {
   }
   // The steps below only run if the line above really saved (they look for this submit_id).
   const mine = '(SELECT id FROM orders WHERE submit_id = ?1 AND updated_at = ?2)';
-  const before = existing ? `Before: ${existing.stage}, bill ${existing.bill_amount}, ${oldLines.map((l) => `${l.medicine_name} x${l.strips}`).join('; ')}`.slice(0, 1500) : '';
+  const before = existing ? `Before: ${existing.stage}, bill ${existing.bill_amount}, ${oldLines.map((l) => `${l.medicine_name}: ${quantityText(l)}`).join('; ')}`.slice(0, 1500) : '';
   const action = !existing ? (confirming ? 'Created and confirmed' : 'Draft created')
     : existing.stage === 'Confirmed' ? 'Confirmed order edited' : confirming ? 'Draft confirmed' : 'Draft edited';
   statements.push(
     c.db.prepare(`DELETE FROM order_lines WHERE order_id = ${mine}`).bind(submitId, at),
-    c.db.prepare(`INSERT INTO order_lines (order_id, line_no, medicine_name, strips, tablets_per_strip, tablets, dosage, unit_price, disc_pct, line_amount)
-      SELECT o.id, j.value->>'line_no', j.value->>'medicine_name', j.value->>'strips', j.value->>'tablets_per_strip', j.value->>'tablets',
+    c.db.prepare(`INSERT INTO order_lines (order_id, line_no, medicine_name, strips, tablets_per_strip, tablets, unit, dosage, unit_price, disc_pct, line_amount)
+      SELECT o.id, j.value->>'line_no', j.value->>'medicine_name', j.value->>'strips', j.value->>'tablets_per_strip', j.value->>'tablets', j.value->>'unit',
         j.value->>'dosage', j.value->>'unit_price', j.value->>'disc_pct', j.value->>'line_amount'
       FROM json_each(?3) j, orders o WHERE o.id = ${mine}`).bind(submitId, at, JSON.stringify(saved)),
     c.db.prepare(`INSERT INTO audit_log (at, user_email, action, order_id, detail) SELECT ?2, ?3, ?4, id, ?5 FROM orders WHERE id = ${mine}`)
@@ -416,7 +436,7 @@ async function callList(c) {
   const days = await callDays(c);
   const { results } = await c.db.prepare(`SELECT o.id, o.patient_name, o.phone, o.order_date, o.reorder_days, o.entered_by, o.followup_result,
       CAST(julianday(o.order_date) + o.reorder_days - julianday(?1) AS INTEGER) AS days_left, ${REORDER} AS reorder_status,
-      (SELECT group_concat(medicine_name || ' x' || printf('%g', strips), ', ') FROM order_lines l WHERE l.order_id = o.id) AS medicines,
+      (SELECT group_concat(medicine_name || CASE WHEN unit = 'tablets' THEN ' ' || printf('%g', tablets) || ' tablets' ELSE ' x' || printf('%g', strips) END, ', ') FROM order_lines l WHERE l.order_id = o.id) AS medicines,
       (SELECT notes FROM followups f WHERE f.order_id = o.id ORDER BY f.id DESC LIMIT 1) AS last_notes,
       (SELECT created_at FROM followups f WHERE f.order_id = o.id ORDER BY f.id DESC LIMIT 1) AS last_call
     FROM orders o WHERE o.stage = 'Confirmed' AND o.reorder_days IS NOT NULL ORDER BY days_left, o.id`).bind(today, days).all();
@@ -622,14 +642,15 @@ async function importOrders(c) {
       const strips = Number(l.strips);
       const disc = Math.min(100, Math.max(0, Number(l.disc_pct) || 0));
       const tablets = isBlank(l.tablets) || !(Number(l.tablets) > 0) ? null : Number(l.tablets);
-      lines.push({ order_id: id, line_no: i + 1, medicine_name: clean(l.medicine), strips, tablets, tablets_per_strip: tablets ? tablets / strips : null,
+      lines.push({ order_id: id, line_no: i + 1, medicine_name: clean(l.medicine), strips, tablets, unit: l.unit === 'tablets' && tablets ? 'tablets' : 'strips',
+        tablets_per_strip: tablets ? roundTo(tablets / strips, 2) : null,
         dosage: clean(l.dosage), unit_price: Number(l.unit_price), disc_pct: disc,
         line_amount: isBlank(l.line_amount) ? lineAmount(strips, l.unit_price, disc) : Number(l.line_amount) });
     });
   }
   if (orders.length) {
     const columns = Object.keys(orders[0]).filter((k) => !['followup_by', 'followup_notes'].includes(k));
-    const lineColumns = ['order_id', 'line_no', 'medicine_name', 'strips', 'tablets', 'tablets_per_strip', 'dosage', 'unit_price', 'disc_pct', 'line_amount'];
+    const lineColumns = ['order_id', 'line_no', 'medicine_name', 'strips', 'tablets', 'tablets_per_strip', 'unit', 'dosage', 'unit_price', 'disc_pct', 'line_amount'];
     const from = (names) => names.map((n) => `value->>'${n}'`).join(', ');
     const data = JSON.stringify(orders);
     await c.db.batch([

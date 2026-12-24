@@ -20,7 +20,7 @@ const showTime = (iso) => (iso ? `${showDate(new Date(Date.parse(iso) + 5.5 * 36
 
 export async function exportOrders(db, OVERALL, REORDER, today, days) {
   const { results } = await db.prepare(`SELECT o.*, ${OVERALL} AS overall, ${REORDER} AS reorder_status,
-    (SELECT group_concat(medicine_name || ' x' || printf('%g', strips) || CASE WHEN dosage = '' THEN '' ELSE ' (' || dosage || ')' END, '; ') FROM order_lines l WHERE l.order_id = o.id) AS medicines
+    (SELECT group_concat(medicine_name || CASE WHEN unit = 'tablets' THEN ' ' || printf('%g', tablets) || ' tablets' ELSE ' x' || printf('%g', strips) END || CASE WHEN dosage = '' THEN '' ELSE ' (' || dosage || ')' END, '; ') FROM order_lines l WHERE l.order_id = o.id) AS medicines
     FROM orders o ORDER BY o.id`).bind(today, days).all();
   return csv('orders', ['Order Ref', 'Order Stage', 'Overall Status', 'Invoice No', 'Date', 'Patient Name', 'Phone', 'Address', 'Prescribed By', 'Entered By',
     'Order Received From', 'Medicines & Dosage', 'Medicines Total', 'Discount', 'Average Disc %', 'Delivery Charge', 'Bill Amount', 'Special Instructions',
@@ -36,9 +36,9 @@ export async function exportOrders(db, OVERALL, REORDER, today, days) {
 export async function exportLines(db) {
   const { results } = await db.prepare(`SELECT o.invoice_no, o.order_date, o.patient_name, o.stage, l.* FROM order_lines l JOIN orders o ON o.id = l.order_id
     ORDER BY o.id, l.line_no`).all();
-  return csv('sales-log', ['Invoice No', 'Date', 'Patient Name', 'Medicine', 'Strips', 'Dosage Pattern', 'Unit Price', 'Discount %', 'Discount (₹)', 'Line Total', 'Order Ref', 'Tablets', 'Order Stage'],
-    results.map((l) => [l.invoice_no, showDate(l.order_date), l.patient_name, l.medicine_name, l.strips, l.dosage, l.unit_price, l.disc_pct,
-      roundTo(roundTo(l.strips * l.unit_price, 2) - l.line_amount, 2), l.line_amount, orderRef(l.order_id), l.tablets, l.stage]));
+  return csv('sales-log', ['Invoice No', 'Date', 'Patient Name', 'Medicine', 'Strips', 'Dosage Pattern', 'Unit Price', 'Discount %', 'Discount (₹)', 'Line Total', 'Order Ref', 'Tablets', 'Order Stage', 'Ordered In'],
+    results.map((l) => [l.invoice_no, showDate(l.order_date), l.patient_name, l.medicine_name, roundTo(l.strips, 4), l.dosage, l.unit_price, l.disc_pct,
+      roundTo(roundTo(l.strips * l.unit_price, 2) - l.line_amount, 2), l.line_amount, orderRef(l.order_id), l.tablets, l.stage, l.unit === 'tablets' ? 'Tablets' : 'Strips']));
 }
 
 export async function exportFollowups(db) {

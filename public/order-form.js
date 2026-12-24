@@ -1,12 +1,14 @@
 // The order entry screen.
 import { $, $$, html, state, store, api, ApiError, busy, toast, dialog, ask, showErrors, options, activeNames, staffWith, combo, search } from '/core.js';
 import { refreshLists } from '/app.js';
-import { checkOrder, orderTotals, lineAmount, tabletsFor, isBlank, isEmptyLine, todayIndia, showDate, addDays, money, rupees, orderRef } from '/shared.js';
+import { checkOrder, orderTotals, lineAmount, tabletsFor, stripsOf, packText, quantityText, isBlank, isEmptyLine, todayIndia, showDate, addDays, money, rupees, orderRef } from '/shared.js';
 
 const NEW_KEY = 'mt-form-new';
 const editKey = (id) => `mt-form-${id}`;
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-const emptyLine = () => ({ medicine: '', strips: '', dosage: '', disc_pct: '' });
+const emptyLine = (unit = 'strips') => ({ medicine: '', unit, strips: '', tablets: '', dosage: '', disc_pct: '' });
+const lineFromSaved = (l) => ({ medicine: l.medicine_name, unit: l.unit === 'tablets' ? 'tablets' : 'strips', strips: l.unit === 'tablets' ? '' : l.strips,
+  tablets: l.unit === 'tablets' ? l.tablets : '', dosage: l.dosage, disc_pct: l.disc_pct || '' });
 const HEADER = ['patient_name', 'order_date', 'phone', 'entered_by', 'address', 'reorder_days', 'doctor', 'source', 'instructions', 'delivery_charge'];
 
 function blankForm() {
@@ -18,7 +20,7 @@ const formFromOrder = (order, lines) => ({
   id: order.id, version: order.version, stage: order.stage, touched: false,
   old_prices: Object.fromEntries(lines.map((l) => [l.medicine_name.toLowerCase(), { name: l.medicine_name, price: l.unit_price, tablets_per_strip: l.tablets_per_strip }])),
   ...Object.fromEntries(HEADER.map((k) => [k, order[k] ?? ''])),
-  lines: lines.length ? lines.map((l) => ({ medicine: l.medicine_name, strips: l.strips, dosage: l.dosage, disc_pct: l.disc_pct || '' })) : [emptyLine()]
+  lines: lines.length ? lines.map(lineFromSaved) : [emptyLine()]
 });
 
 // Used by 'Repeat last order' and 'Create reorder'. Medicines no longer sold are left out.
@@ -26,7 +28,7 @@ function copyLines(lines) {
   const sold = new Set(activeNames(state.medicines).map((n) => n.toLowerCase()));
   const kept = lines.filter((l) => sold.has(l.medicine_name.toLowerCase()));
   const lost = lines.filter((l) => !kept.includes(l)).map((l) => l.medicine_name);
-  return { lost, lines: kept.length ? kept.map((l) => ({ medicine: l.medicine_name, strips: l.strips, dosage: l.dosage, disc_pct: l.disc_pct || '' })) : [emptyLine()] };
+  return { lost, lines: kept.length ? kept.map(lineFromSaved) : [emptyLine()] };
 }
 const lostNote = (lost) => (lost.length ? ` Not in the medicine list any more: ${lost.join(', ')}.` : '');
 
@@ -97,17 +99,20 @@ function draw(el, form, key) {
     <div class="bill"><div><div class="amount"><span>Bill Amount</span><b id="bill"></b></div>
       <div class="two">${confirmed ? '' : html`<button id="draft">SAVE AS DRAFT</button>`}<button id="confirm" class="go">${confirmed ? 'SAVE CHANGES' : 'CONFIRM ORDER'}</button></div></div></div>`);
 
-  const pricedLines = () => form.lines.filter((l) => Number(l.strips) > 0 && medicine(l.medicine))
-    .map((l) => ({ ...l, unit_price: medicine(l.medicine).price }));
+  const pricedLines = () => form.lines.filter((l) => medicine(l.medicine) && stripsOf(l, medicine(l.medicine).tablets_per_strip) > 0)
+    .map((l) => ({ ...l, strips: stripsOf(l, medicine(l.medicine).tablets_per_strip), unit_price: medicine(l.medicine).price }));
   const totals = () => orderTotals(pricedLines(), form.delivery_charge);
 
   function recount() {
     $$('.med', el).forEach((card, i) => {
       const line = form.lines[i];
       const m = medicine(line.medicine);
-      $('[data-out=tablets]', card).textContent = m ? tabletsFor(line.strips, m.tablets_per_strip) ?? '-' : '-';
+      const strips = m ? stripsOf(line, m.tablets_per_strip) : NaN;
+      if (line.unit === 'tablets') $('[data-out=strips]', card).textContent = m ? packText(line.tablets, m.tablets_per_strip) : '-';
+      else $('[data-out=tablets]', card).textContent = m ? tabletsFor(line.strips, m.tablets_per_strip) ?? '-' : '-';
+      $('.units', card).hidden = !!m && !(m.tablets_per_strip > 0); // syrups and similar are sold by the unit only
       $('[data-out=price]', card).textContent = m ? money(m.price) : '-';
-      $('[data-out=amount]', card).textContent = m && Number(line.strips) > 0 ? money(lineAmount(line.strips, m.price, line.disc_pct)) : '-';
+      $('[data-out=amount]', card).textContent = strips > 0 ? money(lineAmount(strips, m.price, line.disc_pct)) : '-';
     });
     const t = totals();
     $('#sums', el).innerHTML = String(html`<div><span>Medicines Total</span><span>${money(t.medicines_total)}</span></div>
@@ -121,9 +126,12 @@ function draw(el, form, key) {
     $('#lines', el).innerHTML = form.lines.map((l, i) => String(html`<div class="med">
       <div class="med-head"><b>Medicine ${i + 1}</b><button type="button" data-remove="${i}" aria-label="Remove medicine ${i + 1}">✕</button></div>
       <label>Medicine<span class="combo"><input data-field="line.${i}.medicine" data-key="medicine" value="${l.medicine}" autocapitalize="characters" placeholder="Type to search"></span></label>
-      <div class="grid">
+      <div class="units" role="group" aria-label="Order in"><span>Order in</span>${[['strips', 'Strips'], ['tablets', 'Tablets']].map(([u, name]) => html`<button type="button" data-unit="${u}" aria-pressed="${(l.unit || 'strips') === u}">${name}</button>`)}</div>
+      ${l.unit === 'tablets' ? html`<div class="grid">
+        <label>Qty Tablets<input data-field="line.${i}.tablets" data-key="tablets" type="number" inputmode="numeric" min="1" step="1" value="${l.tablets}"></label>
+        <label>To pack<span class="auto" data-out="strips"></span></label></div>` : html`<div class="grid">
         <label>Qty Strips<input data-field="line.${i}.strips" data-key="strips" type="number" inputmode="decimal" min="0" step="any" value="${l.strips}"></label>
-        <label>Qty Tablets<span class="auto" data-out="tablets"></span></label></div>
+        <label>Qty Tablets<span class="auto" data-out="tablets"></span></label></div>`}
       <label>Dosage <small>(pick, or type your own)</small><span class="combo"><input data-key="dosage" value="${l.dosage}" maxlength="200"></span></label>
       <div class="grid">
         <label>Price per Strip<span class="auto" data-out="price"></span></label>
@@ -131,11 +139,25 @@ function draw(el, form, key) {
       <label>Amount after Disc<span class="auto" data-out="amount"></span></label></div>`)).join('');
     $$('.med', el).forEach((card, i) => {
       const line = form.lines[i];
-      const set = (name, value) => { line[name] = value; keep(); recount(); };
+      const useUnit = (unit) => { // the typed number stays, only its unit changes
+        const typed = line.unit === 'tablets' ? line.tablets : line.strips;
+        Object.assign(line, { unit, strips: unit === 'strips' ? typed : '', tablets: unit === 'tablets' ? typed : '' });
+        keep();
+        drawLines();
+      };
+      const focusQuantity = () => $('[data-key=strips],[data-key=tablets]', $$('.med', el)[i]).focus();
+      const set = (name, value) => {
+        line[name] = value;
+        const m = name === 'medicine' && medicine(value);
+        if (m && line.unit === 'tablets' && !(m.tablets_per_strip > 0)) { useUnit('strips'); focusQuantity(); return; }
+        keep();
+        recount();
+      };
+      $$('[data-unit]', card).forEach((b) => { b.onclick = () => { if (b.dataset.unit !== (line.unit || 'strips')) useUnit(b.dataset.unit); focusQuantity(); }; });
       $$('input[data-key]', card).forEach((input) => { input.addEventListener('input', () => set(input.dataset.key, input.value)); });
       const names = () => [...new Set([...activeNames(state.medicines), ...Object.values(form.old_prices).map((m) => m.name)])];
       combo($('[data-key=medicine]', card), (text) => search(names(), medicine(text) ? '' : text)
-        .map((n) => { const m = medicine(n); return { value: n, note: money(m.price) + ' per strip' }; }), (item) => { set('medicine', item.value); $('[data-key=strips]', card).focus(); }, true);
+        .map((n) => { const m = medicine(n); return { value: n, note: money(m.price) + ' per strip' }; }), (item) => { set('medicine', item.value); focusQuantity(); }, true);
       combo($('[data-key=dosage]', card), (text) => { const all = activeNames(state.lists.dosage_patterns); return search(all, all.includes(text) ? '' : text).map((value) => ({ value })); },
         (item) => set('dosage', item.value));
       $('[data-remove]', card).onclick = () => { form.lines.splice(i, 1); if (!form.lines.length) form.lines.push(emptyLine()); keep(); drawLines(); };
@@ -174,7 +196,7 @@ function draw(el, form, key) {
     drawLines();
     toast(`Copied from ${orderRef(last.order.id)} (${showDate(last.order.order_date)}).${lostNote(copied.lost)}`);
   });
-  $('#add', el).onclick = () => { form.lines.push(emptyLine()); keep(); drawLines(); $$('[data-key=medicine]', el).at(-1).focus(); };
+  $('#add', el).onclick = () => { form.lines.push(emptyLine(form.lines.at(-1)?.unit)); keep(); drawLines(); $$('[data-key=medicine]', el).at(-1).focus(); };
   if ($('#clear', el)) $('#clear', el).onclick = async () => { if (await ask('Remove what you typed here?', 'Remove', 'Keep')) { store.remove(key); openForm(el, form.id); } };
   $('form', el).onsubmit = (event) => event.preventDefault();
 
@@ -214,7 +236,7 @@ function draw(el, form, key) {
 async function confirmSummary(form, lines, t, medicine) {
   const answer = await dialog(html`<h2>${form.stage === 'Confirmed' ? 'Save these changes?' : 'Confirm this order?'}</h2>
     <p><b>${form.patient_name}</b> ${form.phone}</p><p>${showDate(form.order_date)} · reorder after ${form.reorder_days} days</p>
-    <table style="margin:12px 0">${lines.map((l) => html`<tr><td>${medicine(l.medicine).name}<br><small>${l.strips} strips${l.dosage ? ' · ' + l.dosage : ''}${Number(l.disc_pct) ? ` · ${l.disc_pct}% off` : ''}</small></td>
+    <table style="margin:12px 0">${lines.map((l) => html`<tr><td>${medicine(l.medicine).name}<br><small>${quantityText(l)}${l.unit === 'tablets' && l.strips >= 1 ? ` (${packText(l.tablets, medicine(l.medicine).tablets_per_strip)})` : ''}${l.dosage ? ' · ' + l.dosage : ''}${Number(l.disc_pct) ? ` · ${l.disc_pct}% off` : ''}</small></td>
       <td class="num">${money(lineAmount(l.strips, l.unit_price, l.disc_pct))}</td></tr>`)}</table>
     <div class="sums"><div><span>Medicines Total</span><span>${money(t.medicines_total)}</span></div>
       <div><span>Total Discount (avg ${t.average_disc.toFixed(2)}%)</span><span>${money(t.discount_total)}</span></div>

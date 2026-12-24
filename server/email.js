@@ -1,5 +1,5 @@
 // Builds and sends the order e-mails through Resend.
-import { averageDiscount, showDate, addDays, money, rupees, orderRef } from '../public/shared.js';
+import { averageDiscount, packText, showDate, addDays, money, rupees, orderRef } from '../public/shared.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -25,7 +25,7 @@ export function buildEmail(kind, order, lines) {
     ['BILL AMOUNT', rupees(order.bill_amount)]
   ];
   const headings = ['Medicine', 'Strips', 'Tablets', 'Dosage', 'Price/Strip', 'Disc %', 'Amount'];
-  const rows = lines.map((l) => [l.medicine_name, l.strips, l.tablets ?? '', l.dosage, money(l.unit_price), l.disc_pct, money(l.line_amount)]);
+  const rows = lines.map((l) => [l.medicine_name, l.unit === 'tablets' ? packText(l.tablets, l.tablets_per_strip) : l.strips, l.tablets ?? '', l.dosage, money(l.unit_price), l.disc_pct, money(l.line_amount)]);
   const cell = 'border:1px solid #d9c9cf;padding:7px 9px;text-align:left;vertical-align:top';
 
   const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#2b1a20">
